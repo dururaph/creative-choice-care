@@ -8,6 +8,7 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+node_modules_incomplete_ignore_me
 dist
 dist-ssr
 *.local
@@ -23,6 +24,4 @@ dist-ssr
 *.sln
 *.sw?
 
-# Secrets -- never commit real Supabase credentials
-.env
-.env.local
+# Secrets -- never commit real Sup
