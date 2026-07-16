@@ -8,6 +8,8 @@ import { supabase } from '../../lib/supabaseClient'
 const emptyForm = {
   full_name: '',
   address: '',
+  home_lat: '',
+  home_lng: '',
   emergency_contact_name: '',
   emergency_contact_phone: '',
   care_plan: '',
@@ -45,7 +47,13 @@ export default function AdminClients() {
       return
     }
     setSaving(true)
-    const { error } = await supabase.from('clients').insert([{ ...form, active: true }])
+    const payload = {
+      ...form,
+      active: true,
+      home_lat: form.home_lat === '' ? null : parseFloat(form.home_lat),
+      home_lng: form.home_lng === '' ? null : parseFloat(form.home_lng),
+    }
+    const { error } = await supabase.from('clients').insert([payload])
     setSaving(false)
     if (error) {
       setError(error.message)
@@ -81,6 +89,34 @@ export default function AdminClients() {
             onChange={(e) => setForm({ ...form, address: e.target.value })}
             className="input"
           />
+          <div className="sm:col-span-2">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                placeholder="Latitude (for GPS visit check-in)"
+                value={form.home_lat}
+                onChange={(e) => setForm({ ...form, home_lat: e.target.value })}
+                className="input"
+              />
+              <input
+                placeholder="Longitude"
+                value={form.home_lng}
+                onChange={(e) => setForm({ ...form, home_lng: e.target.value })}
+                className="input"
+              />
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(form.address || form.full_name || '')}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Find on Maps
+              </a>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Optional but required for GPS-verified visit check-in (EVV). Click "Find on Maps," right-click the
+              pin → "What's here?", then copy the two numbers shown into Latitude/Longitude.
+            </p>
+          </div>
           <input
             placeholder="Emergency contact name"
             value={form.emergency_contact_name}
@@ -133,6 +169,17 @@ export default function AdminClients() {
                   <div>
                     <p className="font-semibold text-slate-900 dark:text-white">{c.full_name}</p>
                     <p className="text-sm text-slate-500 dark:text-slate-400">{c.address}</p>
+                    <p className="mt-1">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          c.home_lat != null && c.home_lng != null
+                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {c.home_lat != null && c.home_lng != null ? '📍 GPS check-in enabled' : 'No GPS coordinates on file'}
+                      </span>
+                    </p>
                     {c.emergency_contact_name && (
                       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                         Emergency: {c.emergency_contact_name} · {c.emergency_contact_phone}

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../contexts/AuthContext'
+import { getCurrentPosition, checkGeofence, GEOFENCE_RADIUS_FT } from '../../lib/geo'
 
 export default function CaregiverVisit() {
   const { shiftId } = useParams()
@@ -17,12 +18,13 @@ export default function CaregiverVisit() {
   const [visitLog, setVisitLog] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [gpsBusy, setGpsBusy] = useState(false)
 
   async function load() {
     setLoading(true)
     const { data: shiftRow } = await supabase
       .from('shifts')
-      .select('*, clients:client_id(id, full_name, address)')
+      .select('*, clients:client_id(id, full_name, address, home_lat, home_lng)')
       .eq('id', shiftId)
       .single()
     setShift(shiftRow)
@@ -47,23 +49,75 @@ export default function CaregiverVisit() {
 
   async function startVisit() {
     setError('')
+    setGpsBusy(true)
+    let gpsFields = {
+      start_lat: null,
+      start_lng: null,
+      start_distance_ft: null,
+      start_within_geofence: null,
+    }
+    try {
+      const pos = await getCurrentPosition()
+      const check = checkGeofence(pos.lat, pos.lng, shift.clients?.home_lat, shift.clients?.home_lng)
+      gpsFields = {
+        start_lat: pos.lat,
+        start_lng: pos.lng,
+        start_distance_ft: check ? Math.round(check.distanceFt) : null,
+        start_within_geofence: check ? check.withinRange : null,
+      }
+      if (check && !check.withinRange) {
+        setGpsBusy(false)
+        setError(
+          `You are ${Math.round(check.distanceFt)} ft from the client's home, which is outside the ${GEOFENCE_RADIUS_FT} ft check-in radius. Move closer and try again.`
+        )
+        return
+      }
+    } catch (gpsErr) {
+      // No coordinates on file, permission denied, or unsupported device --
+      // still allow the visit to start, just without GPS verification.
+      setError(gpsErr.message + ' Visit will start without GPS verification.')
+    }
+
     const { data, error } = await supabase
       .from('visit_logs')
-      .insert([{ shift_id: shiftId, staff_id: user.id, client_id: shift.client_id, started_at: new Date().toISOString() }])
+      .insert([{ shift_id: shiftId, staff_id: user.id, client_id: shift.client_id, started_at: new Date().toISOString(), ...gpsFields }])
       .select()
       .single()
+    setGpsBusy(false)
     if (error) setError(error.message)
     else setVisitLog(data)
   }
 
   async function endVisit() {
     setError('')
+    setGpsBusy(true)
+    let gpsFields = {
+      end_lat: null,
+      end_lng: null,
+      end_distance_ft: null,
+      end_within_geofence: null,
+    }
+    try {
+      const pos = await getCurrentPosition()
+      const check = checkGeofence(pos.lat, pos.lng, shift.clients?.home_lat, shift.clients?.home_lng)
+      gpsFields = {
+        end_lat: pos.lat,
+        end_lng: pos.lng,
+        end_distance_ft: check ? Math.round(check.distanceFt) : null,
+        end_within_geofence: check ? check.withinRange : null,
+      }
+    } catch (gpsErr) {
+      // Ending a visit is always allowed regardless of GPS -- a caregiver
+      // shouldn't get stuck mid-shift because location failed.
+    }
+
     const { data, error } = await supabase
       .from('visit_logs')
-      .update({ ended_at: new Date().toISOString() })
+      .update({ ended_at: new Date().toISOString(), ...gpsFields })
       .eq('id', visitLog.id)
       .select()
       .single()
+    setGpsBusy(false)
     if (error) setError(error.message)
     else setVisitLog(data)
   }
@@ -107,25 +161,40 @@ export default function CaregiverVisit() {
         <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
           {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
           {!started && (
-            <button onClick={startVisit} className="w-full rounded-xl bg-blue-600 py-3 font-bold text-white active:scale-[0.98]">
-              Start Visit
+            <button
+              onClick={startVisit}
+              disabled={gpsBusy}
+              className="w-full rounded-xl bg-blue-600 py-3 font-bold text-white active:scale-[0.98] disabled:opacity-60"
+            >
+              {gpsBusy ? 'Checking location…' : 'Start Visit'}
             </button>
           )}
           {started && !ended && (
             <>
-              <p className="mb-2 text-center text-sm text-slate-500 dark:text-slate-400">
+              <p className="mb-1 text-center text-sm text-slate-500 dark:text-slate-400">
                 Started at {new Date(visitLog.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </p>
-              <button onClick={endVisit} className="w-full rounded-xl bg-emerald-600 py-3 font-bold text-white active:scale-[0.98]">
-                End Visit
+              <GpsStatus distanceFt={visitLog.start_distance_ft} withinGeofence={visitLog.start_within_geofence} />
+              <button
+                onClick={endVisit}
+                disabled={gpsBusy}
+                className="mt-3 w-full rounded-xl bg-emerald-600 py-3 font-bold text-white active:scale-[0.98] disabled:opacity-60"
+              >
+                {gpsBusy ? 'Checking location…' : 'End Visit'}
               </button>
             </>
           )}
           {ended && (
-            <p className="text-center text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-              Visit completed: {new Date(visitLog.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
-              {new Date(visitLog.ended_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            </p>
+            <>
+              <p className="text-center text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                Visit completed: {new Date(visitLog.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
+                {new Date(visitLog.ended_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </p>
+              <div className="mt-2 flex flex-col items-center gap-1">
+                <GpsStatus label="Start" distanceFt={visitLog.start_distance_ft} withinGeofence={visitLog.start_within_geofence} />
+                <GpsStatus label="End" distanceFt={visitLog.end_distance_ft} withinGeofence={visitLog.end_within_geofence} />
+              </div>
+            </>
           )}
         </div>
 
@@ -166,5 +235,25 @@ export default function CaregiverVisit() {
         </div>
       </main>
     </div>
+  )
+}
+
+// Small inline badge showing whether a start/end tap was GPS-verified
+// against the client's home address. `withinGeofence === null` means the
+// client has no coordinates on file yet, so there's nothing to verify
+// against -- shown as a neutral "not verified" state, not an error.
+function GpsStatus({ label, distanceFt, withinGeofence }) {
+  if (withinGeofence == null) {
+    return (
+      <p className="text-center text-xs text-slate-400">
+        {label ? `${label}: ` : ''}No GPS coordinates on file for this client
+      </p>
+    )
+  }
+  return (
+    <p className={`text-center text-xs font-semibold ${withinGeofence ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+      {label ? `${label}: ` : ''}
+      {withinGeofence ? `✓ Verified at client's home (${distanceFt} ft)` : `⚠ ${distanceFt} ft away — outside geofence`}
+    </p>
   )
 }

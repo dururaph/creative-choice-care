@@ -52,6 +52,8 @@ create table if not exists clients (
   id uuid primary key default gen_random_uuid(),
   full_name text not null,
   address text not null,
+  home_lat double precision,  -- for GPS-verified (EVV-style) visit check-in
+  home_lng double precision,
   emergency_contact_name text,
   emergency_contact_phone text,
   care_plan text,
@@ -112,13 +114,28 @@ create table if not exists checklist_completions (
 );
 
 -- ---------- visit logs (start/end tap, one row per shift) ----------
+-- GPS verification fields are the data foundation for EVV (Electronic
+-- Visit Verification) compliance: location + timestamp captured at both
+-- start and end, checked against the client's registered address. This is
+-- NOT full EVV certification by itself -- most state Medicaid programs
+-- require submitting this data through a state-mandated aggregator (e.g.
+-- Sandata, HHAeXchange), which is a separate enrollment/paperwork process.
+-- What's captured here is exactly what that integration would need later.
 create table if not exists visit_logs (
   id uuid primary key default gen_random_uuid(),
   shift_id uuid not null unique references shifts (id) on delete cascade,
   staff_id uuid not null references profiles (id),
   client_id uuid not null references clients (id),
   started_at timestamptz not null,
-  ended_at timestamptz
+  ended_at timestamptz,
+  start_lat double precision,
+  start_lng double precision,
+  start_distance_ft double precision,
+  start_within_geofence boolean,
+  end_lat double precision,
+  end_lng double precision,
+  end_distance_ft double precision,
+  end_within_geofence boolean
 );
 
 -- ================= Row Level Security =================
